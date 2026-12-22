@@ -1,0 +1,7 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Phoenix Poppy",
+  "description": "Publish Poppy discovery and OAuth protected resource metadata with Phoenix or Plug.",
+  "excludeFolders": [".github", "_build", "deps", "test"],
+  "excludeFiles": ["RELEASE.md", "LICENSE"]
+}

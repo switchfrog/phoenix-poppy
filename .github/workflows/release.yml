@@ -1,0 +1,54 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  check-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
+        with:
+          elixir-version: "1.19.5"
+          otp-version: "28.3"
+      - name: Check the tag matches the package version
+        run: mix run --no-start --no-compile --no-deps-check -e 'true = System.fetch_env!("GITHUB_REF_NAME") == "v" <> Mix.Project.config()[:version]'
+
+  publish:
+    if: github.repository == 'switchfrog/phoenix-poppy'
+    needs: [verify, check-tag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: hexpm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
+        with:
+          elixir-version: "1.19.5"
+          otp-version: "28.3"
+      - run: mix deps.get --check-locked
+      - name: Publish to Hex
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          if [ -z "$HEX_API_KEY" ]; then unset HEX_API_KEY; fi
+          mix hex.publish --yes
