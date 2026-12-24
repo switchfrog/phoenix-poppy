@@ -5,7 +5,18 @@ Serve [Poppy 1.0](https://personalagentprotocol.org/docs/1.0/spec.md) discovery 
 Add `{:phoenix_poppy, "~> 0.1.0"}` to `deps` in `mix.exs`, run `mix deps.get`, and put the plug in `lib/my_app_web/endpoint.ex` before `Plug.Static` and your router:
 
 ```elixir
-plug PhoenixPoppy, organization: [name: "Paper Shop", domain: "paper.example"]
+defmodule MyAppWeb.Endpoint do
+  use Phoenix.Endpoint, otp_app: :my_app
+
+  plug PhoenixPoppy,
+    organization: [name: "Paper Shop", domain: "paper.example"],
+    # Omit if another plug or route already serves /.well-known/oauth-protected-resource
+    manage_oauth_route: true
+
+  plug Plug.Static, at: "/", from: :my_app, gzip: false
+  # ...
+  plug MyAppWeb.Router
+end
 ```
 
 `domain` is your public hostname, not a URL. The plug only answers for configured hosts, so pass `Host` when testing locally against `mix phx.server`:
@@ -24,21 +35,32 @@ curl -i -H "Host: paper.example" http://localhost:4000/.well-known/poppy.json
 
 `"web": {}` tells personal agents they can browse as guests. PhoenixPoppy only serves the discovery JSON; it doesn't detect agents, authenticate requests, or implement the endpoints you advertise.
 
-Check `/.well-known/oauth-protected-resource` too. Without `:oauth`, the plug leaves that path to your app. If you have no issuer, a 404 is fine, while a 200 rendering your homepage is not. Pass `manage_oauth_route: true` to return a JSON 404 before a catch-all route matches.
+Without `:oauth`, the plug leaves `/.well-known/oauth-protected-resource` to your app unless `manage_oauth_route: true` is set, which returns a JSON `404` (`{"error":"not_found"}`) before a catch-all route can render your homepage with `200`. Run [`poppy-conformance`](https://github.com/switchfrog/poppy-conformance) (Node.js 22.18+) to verify both routes and host isolation:
+
+```sh
+npx poppy-conformance --url http://127.0.0.1:4000 --host paper.example
+```
 
 ## OAuth
 
 If another plug, router, or controller already serves `/.well-known/oauth-protected-resource`, add `manage_oauth_route: false` alongside `oauth` so PhoenixPoppy doesn't intercept it. Make sure your response sets `resource` to `"https://<host>"` and lists the issuer in `authorization_servers`.
 
 ```elixir
-plug PhoenixPoppy,
-  organization: [name: "Paper Shop", domain: "paper.example"],
-  oauth: [
-    issuer: "https://accounts.paper.example",
-    scopes_supported: ["orders:read"],
-    scopes: %{"orders:read" => "Look up your orders and delivery dates"},
-    scope_hints: %{"orders:read" => %{changes: "none", personal_data: true}}
-  ]
+defmodule MyAppWeb.Endpoint do
+  use Phoenix.Endpoint, otp_app: :my_app
+
+  plug PhoenixPoppy,
+    organization: [name: "Paper Shop", domain: "paper.example"],
+    oauth: [
+      issuer: "https://accounts.paper.example",
+      scopes_supported: ["orders:read"],
+      scopes: %{"orders:read" => "Look up your orders and delivery dates"},
+      scope_hints: %{"orders:read" => %{changes: "none", personal_data: true}}
+    ]
+
+  # ...
+  plug MyAppWeb.Router
+end
 ```
 
 Setting `:oauth` adds `auth` to `poppy.json` and claims `/.well-known/oauth-protected-resource` for [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata, including JSON 404s on unlisted hosts. `scopes` and `scope_hints` go under `auth`; `scopes_supported` goes into the resource metadata and is omitted when empty. Your authorization server's metadata must list each origin (for example `https://paper.example`, with no trailing slash) in `protected_resources`.
@@ -47,13 +69,17 @@ To keep the issuer on record while turning off sign-in for personal agents, set 
 
 ## Options
 
-Only advertise endpoints you actually run. For an MCP-only service with web browsing turned off:
+Only advertise endpoints you actually run. For an MCP-only service on a plain `Plug.Builder` pipeline with web browsing turned off:
 
 ```elixir
-plug PhoenixPoppy,
-  organization: [name: "Paper Shop", domain: "paper.example"],
-  web: [disabled: true],
-  apis: [[type: "mcp", url: "https://paper.example/mcp", description: "Search stationery"]]
+defmodule MyApp.Pipeline do
+  use Plug.Builder
+
+  plug PhoenixPoppy,
+    organization: [name: "Paper Shop", domain: "paper.example"],
+    web: [disabled: true],
+    apis: [[type: "mcp", url: "https://paper.example/mcp", description: "Search stationery"]]
+end
 ```
 
 Nested objects accept keyword lists or plain maps (use `%{}` for an empty object since `[]` is a list, and don't mix atom and string forms of the same key). Protocol values like `"mcp"`, `"signed_in"`, and `"reversible"` must be strings. Every advertised URL must use `https://` on a dotted host without credentials, fragments, or an explicit `:443` port.
@@ -75,9 +101,11 @@ Nested objects accept keyword lists or plain maps (use `%{}` for an empty object
 
 Phoenix normally initializes endpoint plugs at compile time in production. Calling `System.fetch_env!/1` in the plug options reads the build machine's environment. Switching `:plug_init_mode` to `:runtime` doesn't defer those options. It runs `init/1` on every request, even for `/health`.
 
-To validate options and pre-encode the documents once when a release boots, build the config in `config/runtime.exs` after `import Config`:
+To validate options and pre-encode the documents once when a release boots, build the config in `config/runtime.exs`:
 
 ```elixir
+import Config
+
 config :my_app, :poppy,
   PhoenixPoppy.init(organization: [name: "Paper Shop", domain: System.fetch_env!("POPPY_HOST")])
 ```
@@ -85,10 +113,16 @@ config :my_app, :poppy,
 Replace the module plug in `MyAppWeb.Endpoint` with a function plug:
 
 ```elixir
-plug :poppy
+defmodule MyAppWeb.Endpoint do
+  use Phoenix.Endpoint, otp_app: :my_app
 
-defp poppy(conn, _opts) do
-  PhoenixPoppy.call(conn, Application.fetch_env!(:my_app, :poppy))
+  plug :poppy
+  # ...
+  plug MyAppWeb.Router
+
+  defp poppy(conn, _opts) do
+    PhoenixPoppy.call(conn, Application.fetch_env!(:my_app, :poppy))
+  end
 end
 ```
 

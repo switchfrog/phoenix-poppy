@@ -14,7 +14,7 @@ defmodule PhoenixPoppy.MixProject do
       version: @version,
       elixir: "~> 1.16",
       description:
-        "Publish Poppy discovery and OAuth protected resource metadata with Phoenix or Plug.",
+        "Serve Personal Agent Protocol (Poppy 1.0) discovery and RFC 9728 OAuth metadata with Phoenix or Plug.",
       source_url: @source,
       docs: [main: "readme", extras: ["README.md", "LICENSE"], source_ref: "v" <> @version],
       package: [
